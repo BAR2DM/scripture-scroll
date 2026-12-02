@@ -98,6 +98,7 @@ function shuffle(arr){
 }
 function verseText(v){ return String((v && v.t) || "").replace(/\s+/g," ").trim(); }
 function endsSentence(s){ return /[.!?]["']?$/.test(s); }
+const MAX_CHARS = 260;
 function completeSpan(verses, idx){
   let start = idx, end = idx;
   while(start > 0 && (end - start + 1) < MAX_SPAN && !endsSentence(verseText(verses[start-1]))) start--;
@@ -105,6 +106,49 @@ function completeSpan(verses, idx){
   const parts = [];
   for(let i=start;i<=end;i++){ const t = verseText(verses[i]); if(t) parts.push(t); }
   return { text: parts.join(" "), v1: verses[start].v, v2: verses[end].v, nextIdx: end + 1 };
+}
+function splitText(text){
+  if(!text || text.length <= MAX_CHARS) return [text];
+  const sentences = text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text];
+  const chunks = [];
+  let cur = "";
+  for(const s of sentences){
+    const piece = s.trim();
+    if(!piece) continue;
+    if(cur && (cur.length + 1 + piece.length) > MAX_CHARS){
+      chunks.push(cur);
+      cur = piece;
+    } else {
+      cur = cur ? cur + " " + piece : piece;
+    }
+  }
+  if(cur) chunks.push(cur);
+  // hard split any remaining oversized chunk on word boundaries
+  const out = [];
+  for(const c of chunks){
+    if(c.length <= MAX_CHARS){ out.push(c); continue; }
+    let rest = c;
+    while(rest.length > MAX_CHARS){
+      let cut = rest.lastIndexOf(" ", MAX_CHARS);
+      if(cut < 40) cut = MAX_CHARS;
+      out.push(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trim();
+    }
+    if(rest) out.push(rest);
+  }
+  return out.filter(Boolean);
+}
+function makeItems(pick, span, extra){
+  const chunks = splitText(span.text);
+  const ref = span.v1 === span.v2
+    ? pick.name+" "+pick.ch+":"+span.v1
+    : pick.name+" "+pick.ch+":"+span.v1+"\u2013"+span.v2;
+  return chunks.map((text, i) => {
+    const badge = chunks.length > 1
+      ? ((extra && extra.badge) ? extra.badge + " · " : "") + (i+1) + "/" + chunks.length
+      : (extra && extra.badge) || "";
+    return Object.assign({ ref, text, slug: pick.slug, book: pick.name }, extra||{}, badge ? { badge } : {});
+  });
 }
 function todayKey(){
   const d = new Date();
@@ -196,7 +240,7 @@ async function dailyItem(){
   const verses = await fetchChapter(b[0], ch);
   if(!verses.length) return null;
   const span = completeSpan(verses, seed % verses.length);
-  return makeItem({ slug:b[0], name:b[1], ch }, span, { badge:"today" });
+  const items = makeItems({ slug:b[0], name:b[1], ch }, span, { badge:"today" }); return items[0] || null;
 }
 async function fillBuffer(){
   if(loading) return;
@@ -226,7 +270,7 @@ async function fillBuffer(){
         const key = p.name+":"+p.ch+":"+span.v1+"-"+span.v2;
         if(seen.has(key)) continue;
         seen.add(key);
-        buffer.push(makeItem({ slug:p.slug, name:p.name, ch:p.ch }, span, { badge:p.title }));
+        for(const it of makeItems({ slug:p.slug, name:p.name, ch:p.ch }, span, { badge:p.title })) buffer.push(it);
         if(parableIdx >= PARABLES.length * 2) break;
       }
       loading = false;
@@ -251,7 +295,7 @@ async function fillBuffer(){
         continue;
       }
       seen.add(key);
-      buffer.push(makeItem(pick, span));
+      for(const it of makeItems(pick, span)) buffer.push(it);
       if(mode === "path") advancePath(span, verses.length);
     }
   } catch(e){ console.error(e); }
