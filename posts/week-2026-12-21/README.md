@@ -1,0 +1,1 @@
+New unique verse cards for Dec 21-27 2026 matching the reference layout.
